@@ -7,3 +7,6 @@ from backend.app.models.brand import Brand
 from backend.app.models.warehouse import Warehouse
 from backend.app.models.inventory import Inventory
 from backend.app.models.stock_movement import StockMovement
+from backend.app.models.supplier import Supplier
+from backend.app.models.purchase_order import PurchaseOrder
+from backend.app.models.purchase_order_item import PurchaseOrderItem
