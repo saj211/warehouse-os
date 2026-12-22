@@ -49,6 +49,7 @@ class PurchaseOrderItemResponse(BaseModel):
     quantity: Decimal
     received_quantity: Decimal
     unit_cost: Decimal
+    cancelled_quantity: Decimal
 
 
 class PurchaseOrderResponse(BaseModel):
@@ -75,3 +76,5 @@ class PurchaseOrderReceiveRequest(BaseModel):
         max_digits=14,
         decimal_places=3
     )
+
+

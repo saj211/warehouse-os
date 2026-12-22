@@ -33,6 +33,10 @@ class InvalidReceipt(Exception):
     pass
 
 
+# -----------------------------------------
+# CREATE PURCHASE ORDER
+# -----------------------------------------
+
 def create_purchase_order(
     db: Session,
     organization_id: UUID,
@@ -67,7 +71,6 @@ def create_purchase_order(
                 "Warehouse not found in this organization."
             )
 
-        # Prevent duplicate products inside one purchase order.
         product_ids = [
             item.product_id
             for item in order_data.items
@@ -78,7 +81,6 @@ def create_purchase_order(
                 "A product can only appear once in a purchase order."
             )
 
-        # Validate every product belongs to this organization.
         products = db.scalars(
             select(Product).where(
                 Product.organization_id == organization_id,
@@ -102,8 +104,6 @@ def create_purchase_order(
         )
 
         db.add(order)
-
-        # Obtain the generated order ID.
         db.flush()
 
         items = [
@@ -113,6 +113,7 @@ def create_purchase_order(
                 product_id=item.product_id,
                 quantity=item.quantity,
                 received_quantity=Decimal("0"),
+                cancelled_quantity=Decimal("0"),
                 unit_cost=item.unit_cost
             )
             for item in order_data.items
@@ -121,7 +122,6 @@ def create_purchase_order(
         db.add_all(items)
 
         db.commit()
-
         db.refresh(order)
 
         return order
@@ -130,6 +130,10 @@ def create_purchase_order(
         db.rollback()
         raise
 
+
+# -----------------------------------------
+# SUBMIT PURCHASE ORDER
+# -----------------------------------------
 
 def submit_purchase_order(
     db: Session,
@@ -170,6 +174,10 @@ def submit_purchase_order(
         raise
 
 
+# -----------------------------------------
+# RECEIVE PURCHASE ORDER ITEM
+# -----------------------------------------
+
 def receive_purchase_order_item(
     db: Session,
     organization_id: UUID,
@@ -180,7 +188,7 @@ def receive_purchase_order_item(
 
     try:
 
-        # Lock the purchase order first.
+        # Lock parent purchase order first.
         order = db.scalar(
             select(PurchaseOrder)
             .where(
@@ -195,12 +203,15 @@ def receive_purchase_order_item(
                 "Purchase order not found."
             )
 
-        if order.status not in ("ordered", "partially_received"):
+        if order.status not in (
+            "ordered",
+            "partially_received"
+        ):
             raise InvalidPurchaseOrderState(
                 "This purchase order cannot receive stock."
             )
 
-        # Lock the specific purchase order item.
+        # Lock the specific child item.
         item = db.scalar(
             select(PurchaseOrderItem)
             .where(
@@ -216,19 +227,24 @@ def receive_purchase_order_item(
                 "Purchase order item not found."
             )
 
-        remaining = item.quantity - item.received_quantity
-
         if received_quantity <= 0:
             raise InvalidReceipt(
                 "Received quantity must be positive."
             )
+
+        # Exclude both received and cancelled quantities.
+        remaining = (
+            item.quantity
+            - item.received_quantity
+            - item.cancelled_quantity
+        )
 
         if received_quantity > remaining:
             raise InvalidReceipt(
                 f"Only {remaining} units remain to be received."
             )
 
-        # Get or create the correct inventory record and lock it.
+        # Lock the shared inventory record.
         inventory = get_or_create_locked_inventory(
             db,
             organization_id,
@@ -245,7 +261,7 @@ def receive_purchase_order_item(
         # Update purchase order item.
         item.received_quantity += received_quantity
 
-        # Create permanent movement history.
+        # Create permanent stock movement.
         movement = StockMovement(
             organization_id=organization_id,
             inventory_id=inventory.id,
@@ -260,32 +276,124 @@ def receive_purchase_order_item(
 
         db.add(movement)
 
-        # Check whether all items are completely received.
+        # Flush pending changes before evaluating final state.
         db.flush()
 
+        # Lock and retrieve all order items.
         order_items = db.scalars(
-            select(PurchaseOrderItem).where(
+            select(PurchaseOrderItem)
+            .where(
                 PurchaseOrderItem.purchase_order_id == order.id,
                 PurchaseOrderItem.organization_id == organization_id
             )
+            .order_by(PurchaseOrderItem.id)
+            .with_for_update()
         ).all()
 
-        all_received = all(
-            po_item.received_quantity == po_item.quantity
+        all_fulfilled = all(
+            (
+                po_item.received_quantity
+                + po_item.cancelled_quantity
+            ) >= po_item.quantity
             for po_item in order_items
         )
 
         order.status = (
-            "received" if all_received
+            "received"
+            if all_fulfilled
             else "partially_received"
         )
 
-        # Commit all three changes together.
+        # Commit inventory, item, movement and order together.
         db.commit()
 
         db.refresh(movement)
 
         return movement
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+# -----------------------------------------
+# CANCEL PURCHASE ORDER
+# -----------------------------------------
+
+def cancel_purchase_order(
+    db: Session,
+    organization_id: UUID,
+    purchase_order_id: UUID
+) -> PurchaseOrder:
+
+    try:
+
+        # 1. Lock the parent purchase order.
+        order = db.scalar(
+            select(PurchaseOrder)
+            .where(
+                PurchaseOrder.id == purchase_order_id,
+                PurchaseOrder.organization_id == organization_id
+            )
+            .with_for_update()
+        )
+
+        if order is None:
+            raise PurchaseOrderResourceNotFound(
+                "Purchase order not found."
+            )
+
+        # 2. Validate the current state.
+        if order.status not in (
+            "ordered",
+            "partially_received"
+        ):
+            raise InvalidPurchaseOrderState(
+                "Only ordered or partially received "
+                "purchase orders can be cancelled."
+            )
+
+        # 3. Lock all child items in deterministic order.
+        items = db.scalars(
+            select(PurchaseOrderItem)
+            .where(
+                PurchaseOrderItem.purchase_order_id == order.id,
+                PurchaseOrderItem.organization_id == organization_id
+            )
+            .order_by(PurchaseOrderItem.id)
+            .with_for_update()
+        ).all()
+
+        if not items:
+            raise InvalidPurchaseOrderState(
+                "Purchase order has no items."
+            )
+
+        # 4. Cancel all outstanding quantities.
+        for item in items:
+
+            remaining = (
+                item.quantity
+                - item.received_quantity
+                - item.cancelled_quantity
+            )
+
+            if remaining < 0:
+                raise InvalidPurchaseOrderState(
+                    "Invalid purchase order item quantities."
+                )
+
+            item.cancelled_quantity += remaining
+
+        # 5. Close the purchase order.
+        order.status = "cancelled"
+
+        # 6. Commit all item cancellations and order status together.
+        db.commit()
+
+        db.refresh(order)
+
+        return order
 
     except Exception:
         db.rollback()

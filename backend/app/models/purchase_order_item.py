@@ -42,6 +42,11 @@ class PurchaseOrderItem(Base):
         ),
 
         CheckConstraint(
+            "received_quantity + cancelled_quantity <= quantity",
+            name="ck_po_item_fulfillment"
+        ),
+
+        CheckConstraint(
             "quantity > 0",
             name="ck_po_item_quantity_positive"
         ),
@@ -55,6 +60,11 @@ class PurchaseOrderItem(Base):
         CheckConstraint(
             "unit_cost >= 0",
             name="ck_po_item_unit_cost_nonnegative"
+        ),
+
+        CheckConstraint(
+        "cancelled_quantity >= 0",
+        name="ck_po_item_cancelled_quantity"
         ),
     )
 
@@ -104,3 +114,10 @@ class PurchaseOrderItem(Base):
         "PurchaseOrder",
         back_populates="items"
     )  
+
+    cancelled_quantity: Mapped[Decimal] = mapped_column(
+        Numeric(14, 3),
+        default=Decimal("0"),
+        server_default="0",
+        nullable=False
+    )

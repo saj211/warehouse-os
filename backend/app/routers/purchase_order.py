@@ -17,13 +17,15 @@ from backend.app.models.purchase_order import PurchaseOrder
 from backend.app.schemas.purchase_order import (
     PurchaseOrderCreate,
     PurchaseOrderResponse,
-    PurchaseOrderReceiveRequest
+    PurchaseOrderReceiveRequest,
+
 )
 
 from backend.app.services.purchase_order_service import (
     create_purchase_order,
     submit_purchase_order,
     receive_purchase_order_item,
+    cancel_purchase_order, 
     PurchaseOrderResourceNotFound,
     InvalidPurchaseOrderState,
     InvalidReceipt
@@ -187,5 +189,37 @@ def receive_purchase_order_item_endpoint(
     except InvalidReceipt as exc:
         raise HTTPException(
             status_code=422,
+            detail=str(exc)
+        ) from exc
+
+
+
+@router.post(
+    "/{purchase_order_id}/cancel",
+    response_model=PurchaseOrderResponse
+)
+def cancel_purchase_order_endpoint(
+    organization_id: UUID,
+    purchase_order_id: UUID,
+    db: Session = Depends(get_db)
+):
+
+    try:
+
+        return cancel_purchase_order(
+            db,
+            organization_id,
+            purchase_order_id
+        )
+
+    except PurchaseOrderResourceNotFound as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc)
+        ) from exc
+
+    except InvalidPurchaseOrderState as exc:
+        raise HTTPException(
+            status_code=409,
             detail=str(exc)
         ) from exc
