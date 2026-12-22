@@ -32,17 +32,21 @@ def create_product(
 
 def get_products(
     db: Session,
-    organization_id: UUID
+    organization_id: UUID,
+    skip: int = 0,
+    limit: int = 20
 ) -> list[Product]:
-
-    statement = select(Product).where(
-        Product.organization_id == organization_id,
-        Product.is_active.is_(True)
+    statement = (
+        select(Product)
+        .where(
+            Product.organization_id == organization_id
+        )
+        .order_by(Product.created_at.desc(), Product.id)
+        .offset(skip)
+        .limit(limit)
     )
 
-    result = db.scalars(statement).all()
-
-    return result
+    return db.scalars(statement).all()
 
 def get_product_by_id(
     db: Session,

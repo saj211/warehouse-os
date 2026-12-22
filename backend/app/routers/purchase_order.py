@@ -4,8 +4,13 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
-    status
+    status,
+    Query
 )
+
+
+from backend.app.services.purchase_order_service import (
+    get_purchase_orders)
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,6 +18,10 @@ from sqlalchemy.orm import Session
 from backend.app.core.database import get_db
 
 from backend.app.models.purchase_order import PurchaseOrder
+
+from backend.app.schemas.product import (ProductResponse)
+
+from backend.app.services.product_service import (get_products)
 
 from backend.app.schemas.purchase_order import (
     PurchaseOrderCreate,
@@ -78,15 +87,10 @@ def get_purchase_orders_endpoint(
     db: Session = Depends(get_db)
 ):
 
-    statement = (
-        select(PurchaseOrder)
-        .where(
-            PurchaseOrder.organization_id == organization_id
-        )
-        .order_by(PurchaseOrder.created_at.desc())
+    return get_purchase_orders(
+        db,
+        organization_id
     )
-
-    return db.scalars(statement).all()
 
 
 @router.get(
@@ -223,3 +227,22 @@ def cancel_purchase_order_endpoint(
             status_code=409,
             detail=str(exc)
         ) from exc
+
+
+@router.get(
+    "/",
+    response_model=list[ProductResponse]
+)
+def list_products_endpoint(
+    organization_id: UUID,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db)
+):
+
+    return get_products(
+        db,
+        organization_id,
+        skip,
+        limit
+    )

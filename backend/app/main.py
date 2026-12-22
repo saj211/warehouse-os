@@ -8,8 +8,30 @@ from backend.app.routers.purchase_order import (
     router as purchase_order_router
 )
 
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+from backend.app.services.purchase_order_service import (
+    InvalidPurchaseOrderState
+)
+
 
 app = FastAPI()
+
+
+@app.exception_handler(InvalidPurchaseOrderState)
+async def invalid_purchase_order_handler(
+    request: Request,
+    exc: InvalidPurchaseOrderState
+):
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": str(exc)
+        }
+    )
+
+
 
 app.include_router(
     product_router,

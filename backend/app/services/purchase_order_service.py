@@ -398,3 +398,19 @@ def cancel_purchase_order(
     except Exception:
         db.rollback()
         raise
+
+
+def get_purchase_orders(
+    db: Session,
+    organization_id: UUID
+) -> list[PurchaseOrder]:
+
+    statement = (
+        select(PurchaseOrder)
+        .where(
+            PurchaseOrder.organization_id == organization_id
+        )
+        .order_by(PurchaseOrder.created_at.desc())
+    )
+
+    return db.scalars(statement).all()
