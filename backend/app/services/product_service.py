@@ -2,7 +2,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-
+from backend.app.repositories import product_repository
 from backend.app.models.product import Product
 from backend.app.schemas.product import ProductCreate, ProductUpdate
 
@@ -36,30 +36,25 @@ def get_products(
     skip: int = 0,
     limit: int = 20
 ) -> list[Product]:
-    statement = (
-        select(Product)
-        .where(
-            Product.organization_id == organization_id
-        )
-        .order_by(Product.created_at.desc(), Product.id)
-        .offset(skip)
-        .limit(limit)
-    )
 
-    return db.scalars(statement).all()
+    return product_repository.get_all(
+        db,
+        organization_id,
+        skip,
+        limit
+    )
 
 def get_product_by_id(
     db: Session,
     organization_id: UUID,
     product_id: UUID
 ) -> Product | None:
-    statement = select(Product).where(
-        Product.id == product_id,
-        Product.organization_id == organization_id
+
+    return product_repository.get_by_id(
+        db,
+        organization_id,
+        product_id
     )
-
-    return db.scalars(statement).first()
-
 
 def update_product(
     db: Session,

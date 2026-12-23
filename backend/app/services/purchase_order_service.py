@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.app.repositories import (purchase_order_repository)
 from backend.app.models.supplier import Supplier
 from backend.app.models.product import Product
 from backend.app.models.warehouse import Warehouse
@@ -405,12 +406,19 @@ def get_purchase_orders(
     organization_id: UUID
 ) -> list[PurchaseOrder]:
 
-    statement = (
-        select(PurchaseOrder)
-        .where(
-            PurchaseOrder.organization_id == organization_id
-        )
-        .order_by(PurchaseOrder.created_at.desc())
+    return purchase_order_repository.get_all(
+        db,
+        organization_id
     )
 
-    return db.scalars(statement).all()
+def get_purchase_order(
+    db: Session,
+    organization_id: UUID,
+    purchase_order_id: UUID
+) -> PurchaseOrder | None:
+
+    return purchase_order_repository.get_by_id(
+        db,
+        organization_id,
+        purchase_order_id
+    )

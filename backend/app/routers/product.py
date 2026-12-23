@@ -4,7 +4,8 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
-    status
+    status,
+    Query
 )
 
 from sqlalchemy.orm import Session
@@ -57,12 +58,16 @@ def create_product_endpoint(
 )
 def list_products_endpoint(
     organization_id: UUID,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db)
 ):
 
     return get_products(
         db,
-        organization_id
+        organization_id,
+        skip,
+        limit
     )
 
 

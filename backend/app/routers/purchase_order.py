@@ -10,10 +10,17 @@ from fastapi import (
 
 
 from backend.app.services.purchase_order_service import (
-    get_purchase_orders)
+    create_purchase_order,
+    get_purchase_orders,
+    get_purchase_order,
+    submit_purchase_order,
+    receive_purchase_order_item,
+    cancel_purchase_order,
+    PurchaseOrderResourceNotFound,
+    InvalidPurchaseOrderState,
+    InvalidReceipt
+)
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
 
@@ -30,15 +37,6 @@ from backend.app.schemas.purchase_order import (
 
 )
 
-from backend.app.services.purchase_order_service import (
-    create_purchase_order,
-    submit_purchase_order,
-    receive_purchase_order_item,
-    cancel_purchase_order, 
-    PurchaseOrderResourceNotFound,
-    InvalidPurchaseOrderState,
-    InvalidReceipt
-)
 
 
 router = APIRouter(
@@ -103,11 +101,10 @@ def get_purchase_order_endpoint(
     db: Session = Depends(get_db)
 ):
 
-    order = db.scalar(
-        select(PurchaseOrder).where(
-            PurchaseOrder.id == purchase_order_id,
-            PurchaseOrder.organization_id == organization_id
-        )
+    order = get_purchase_order(
+        db,
+        organization_id,
+        purchase_order_id
     )
 
     if order is None:
@@ -227,22 +224,3 @@ def cancel_purchase_order_endpoint(
             status_code=409,
             detail=str(exc)
         ) from exc
-
-
-@router.get(
-    "/",
-    response_model=list[ProductResponse]
-)
-def list_products_endpoint(
-    organization_id: UUID,
-    skip: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
-    db: Session = Depends(get_db)
-):
-
-    return get_products(
-        db,
-        organization_id,
-        skip,
-        limit
-    )
