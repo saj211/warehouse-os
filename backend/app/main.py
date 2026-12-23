@@ -4,10 +4,8 @@ from backend.app.routers.product import router as product_router
 from backend.app.routers.warehouse import router as warehouse_router
 from backend.app.routers.inventory import router as inventory_router
 from backend.app.routers.supplier import router as supplier_router
-from backend.app.routers.purchase_order import (
-    router as purchase_order_router
-)
-
+from backend.app.routers.purchase_order import (router as purchase_order_router)
+from backend.app.routers.dashboard import router as dashboard_router
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -52,5 +50,9 @@ app.include_router(
 )
 app.include_router(
     purchase_order_router,
+    prefix="/api/v1"
+)
+app.include_router(
+    dashboard_router,
     prefix="/api/v1"
 )
