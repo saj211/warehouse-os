@@ -84,3 +84,13 @@ class WooCommerceConnection(Base):
         Uuid(as_uuid=True),
         nullable=False
     )
+
+    consumer_key_encrypted: Mapped[str] = mapped_column(
+        Text,
+        nullable=True
+    )
+
+    consumer_secret_encrypted: Mapped[str] = mapped_column(
+        Text,
+        nullable=True
+    )

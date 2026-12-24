@@ -1,13 +1,10 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.models.webhook_event import WebhookEvent
-from backend.app.models.woocommerce_connection import WooCommerceConnection
 from backend.app.models.warehouse import Warehouse
-
 from backend.app.schemas.inventory import StockOperationRequest
 
 from backend.app.repositories.webhook_repository import (
@@ -17,14 +14,13 @@ from backend.app.repositories.webhook_repository import (
 )
 
 from backend.app.services.inventory_service import (
-    issue_stock_in_transaction,
-    InsufficientStock,
-    InventoryResourceNotFound
+    issue_stock_in_transaction
 )
 
 
 class InvalidWebhookOrder(Exception):
     pass
+
 
 
 def process_woocommerce_order(
@@ -37,13 +33,9 @@ def process_woocommerce_order(
     payload: dict
 ) -> dict:
 
-    try:
+    with db.begin():
 
-        # End the earlier read transaction.
-        # The connection was already loaded and authenticated.
-        db.rollback()
-
-        # Begin the business transaction.
+        # 1. Claim the webhook delivery.
         event_id = claim_webhook_event(
             db,
             organization_id,
@@ -54,29 +46,32 @@ def process_woocommerce_order(
         )
 
         if event_id is None:
-            db.rollback()
-
             return {
                 "status": "duplicate",
                 "processed": False
             }
 
+        # 2. Validate event type.
         if event_type != "order.created":
             raise InvalidWebhookOrder(
                 "Unsupported webhook event type."
             )
 
+        # 3. Validate order payload.
         order_id = payload.get("id")
         line_items = payload.get("line_items")
 
-        if not order_id or not isinstance(line_items, list) or not line_items:
+        if not order_id:
             raise InvalidWebhookOrder(
-                "Invalid WooCommerce order payload."
+                "WooCommerce order ID is missing."
             )
 
+        if not isinstance(line_items, list) or not line_items:
+            raise InvalidWebhookOrder(
+                "Order must contain at least one product."
+            )
 
-
-        # Verify warehouse belongs to the organization.
+        # 4. Validate warehouse.
         warehouse = db.scalar(
             select(Warehouse).where(
                 Warehouse.id == warehouse_id,
@@ -90,46 +85,64 @@ def process_woocommerce_order(
                 "Default warehouse is unavailable."
             )
 
+        # 5. Resolve and aggregate products.
         aggregated_items = {}
 
         for item in line_items:
 
-            external_id = item.get("product_id")
-            quantity = item.get("quantity")
-
-            if external_id is None or quantity is None:
+            if not isinstance(item, dict):
                 raise InvalidWebhookOrder(
                     "Invalid order line item."
                 )
 
-            quantity = Decimal(str(quantity))
+            external_product_id = item.get("product_id")
+            raw_quantity = item.get("quantity")
+
+            if external_product_id is None or raw_quantity is None:
+                raise InvalidWebhookOrder(
+                    "Product ID or quantity is missing."
+                )
+
+            try:
+                quantity = Decimal(str(raw_quantity))
+
+            except (InvalidOperation, ValueError):
+                raise InvalidWebhookOrder(
+                    "Invalid product quantity."
+                )
 
             if not quantity.is_finite() or quantity <= 0:
                 raise InvalidWebhookOrder(
-                    "Invalid product quantity."
+                    "Product quantity must be positive."
                 )
 
             mapping = get_product_mapping(
                 db,
                 organization_id,
                 connection_id,
-                str(external_id)
+                str(external_product_id)
             )
 
             if mapping is None:
                 raise InvalidWebhookOrder(
-                    f"Unmapped WooCommerce product: {external_id}"
+                    f"Unmapped WooCommerce product: "
+                    f"{external_product_id}"
                 )
 
             product_id = mapping.product_id
 
             aggregated_items[product_id] = (
-                aggregated_items.get(product_id, Decimal("0"))
-                + quantity
+                aggregated_items.get(
+                    product_id,
+                    Decimal("0")
+                ) + quantity
             )
 
-        # Apply all inventory changes.
-        for product_id, quantity in aggregated_items.items():
+        # 6. Deduct inventory in deterministic order.
+        for product_id, quantity in sorted(
+            aggregated_items.items(),
+            key=lambda item: str(item[0])
+        ):
 
             operation = StockOperationRequest(
                 product_id=product_id,
@@ -146,21 +159,15 @@ def process_woocommerce_order(
                 operation
             )
 
-        # Mark the event as processed.
+        # 7. Mark webhook event as processed.
         mark_webhook_processed(
             db,
             event_id
         )
 
-        # Persist everything together.
-        db.commit()
-
+        # 8. Transaction commits automatically.
         return {
             "status": "processed",
             "processed": True,
             "order_id": order_id
         }
-
-    except Exception:
-        db.rollback()
-        raise

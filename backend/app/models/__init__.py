@@ -13,3 +13,4 @@ from backend.app.models.purchase_order_item import PurchaseOrderItem
 from backend.app.models.woocommerce_connection import WooCommerceConnection
 from backend.app.models.external_product_mapping import ExternalProductMapping
 from backend.app.models.webhook_event import WebhookEvent
+from backend.app.models.external_order import ExternalOrder
