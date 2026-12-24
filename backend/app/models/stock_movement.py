@@ -11,7 +11,8 @@ from sqlalchemy import (
     Text,
     DateTime,
     CheckConstraint,
-    func
+    func,
+    Index
 )
 
 from sqlalchemy.orm import Mapped, mapped_column
@@ -51,6 +52,11 @@ class StockMovement(Base):
             "'adjustment', 'transfer_in', 'transfer_out')",
             name="ck_movement_type_valid"
         ),
+        Index(
+            "ix_stock_movement_org_created",
+            "organization_id",
+            "created_at"
+        )
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

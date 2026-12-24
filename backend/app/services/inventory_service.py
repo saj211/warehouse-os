@@ -175,6 +175,62 @@ def receive_stock(
 # ISSUE STOCK
 # -----------------------------------------
 
+
+def issue_stock_in_transaction(
+    db: Session,
+    organization_id: UUID,
+    warehouse_id: UUID,
+    operation_data: StockOperationRequest
+) -> StockMovement:
+
+    validate_product(
+        db,
+        organization_id,
+        operation_data.product_id
+    )
+
+    validate_warehouse(
+        db,
+        organization_id,
+        warehouse_id
+    )
+
+    inventory = get_or_create_locked_inventory(
+        db,
+        organization_id,
+        operation_data.product_id,
+        warehouse_id
+    )
+
+    before = inventory.quantity
+    change = operation_data.quantity
+
+    if before < change:
+        raise InsufficientStock(
+            f"Available quantity is {before}, "
+            f"requested quantity is {change}."
+        )
+
+    after = before - change
+    inventory.quantity = after
+
+    movement = StockMovement(
+        organization_id=organization_id,
+        inventory_id=inventory.id,
+        movement_type="sale",
+        quantity_before=before,
+        quantity_change=-change,
+        quantity_after=after,
+        reference_type=operation_data.reference_type,
+        reference_id=operation_data.reference_id,
+        notes=operation_data.notes
+    )
+
+    db.add(movement)
+
+    return movement
+
+
 def issue_stock(
     db: Session,
     organization_id: UUID,
@@ -183,52 +239,12 @@ def issue_stock(
 ) -> StockMovement:
 
     try:
-
-        validate_product(
+        movement = issue_stock_in_transaction(
             db,
             organization_id,
-            operation_data.product_id
+            warehouse_id,
+            operation_data
         )
-
-        validate_warehouse(
-            db,
-            organization_id,
-            warehouse_id
-        )
-
-        inventory = get_or_create_locked_inventory(
-            db,
-            organization_id,
-            operation_data.product_id,
-            warehouse_id
-        )
-
-        before = inventory.quantity
-        change = operation_data.quantity
-
-        if before < change:
-            raise InsufficientStock(
-                f"Available quantity is {before}, "
-                f"requested quantity is {change}."
-            )
-
-        after = before - change
-
-        inventory.quantity = after
-
-        movement = StockMovement(
-            organization_id=organization_id,
-            inventory_id=inventory.id,
-            movement_type="issue",
-            quantity_before=before,
-            quantity_change=-change,
-            quantity_after=after,
-            reference_type=operation_data.reference_type,
-            reference_id=operation_data.reference_id,
-            notes=operation_data.notes
-        )
-
-        db.add(movement)
 
         db.commit()
         db.refresh(movement)
@@ -238,7 +254,6 @@ def issue_stock(
     except Exception:
         db.rollback()
         raise
-
 
 # -----------------------------------------
 # TRANSFER STOCK
@@ -454,3 +469,5 @@ def get_stock_movements(
     )
 
     return db.scalars(statement).all()
+
+

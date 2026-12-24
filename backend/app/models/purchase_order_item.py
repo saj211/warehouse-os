@@ -8,7 +8,8 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Numeric,
     UniqueConstraint,
-    CheckConstraint
+    CheckConstraint,
+    Index
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.orm import Mapped, mapped_column
@@ -63,9 +64,10 @@ class PurchaseOrderItem(Base):
         ),
 
         CheckConstraint(
-        "cancelled_quantity >= 0",
-        name="ck_po_item_cancelled_quantity"
+            "cancelled_quantity >= 0",
+            name="ck_po_item_cancelled_quantity"
         ),
+
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

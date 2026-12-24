@@ -11,7 +11,8 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     UniqueConstraint,
     CheckConstraint,
-    func
+    func,
+    Index
 )
 from sqlalchemy.orm import relationship
 
@@ -55,6 +56,11 @@ class PurchaseOrder(Base):
             "'partially_received', 'received', 'cancelled')",
             name="ck_po_status_valid"
         ),
+        Index(
+            "ix_purchase_orders_org_status",
+            "organization_id",
+            "status"
+        )
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

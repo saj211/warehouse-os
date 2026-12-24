@@ -10,3 +10,6 @@ from backend.app.models.stock_movement import StockMovement
 from backend.app.models.supplier import Supplier
 from backend.app.models.purchase_order import PurchaseOrder
 from backend.app.models.purchase_order_item import PurchaseOrderItem
+from backend.app.models.woocommerce_connection import WooCommerceConnection
+from backend.app.models.external_product_mapping import ExternalProductMapping
+from backend.app.models.webhook_event import WebhookEvent

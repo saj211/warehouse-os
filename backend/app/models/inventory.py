@@ -11,7 +11,8 @@ from sqlalchemy import (
     DateTime,
     UniqueConstraint,
     CheckConstraint,
-    func
+    func, 
+    Index
 )
 
 from sqlalchemy.orm import Mapped, mapped_column
@@ -41,6 +42,11 @@ class Inventory(Base):
             "minimum_stock >= 0",
             name="ck_inventory_minimum_stock_nonnegative"
         ),
+        Index(
+            "ix_inventory_org_warehouse",
+            "organization_id",
+            "warehouse_id"
+        )
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
