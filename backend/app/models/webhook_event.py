@@ -9,7 +9,9 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     UniqueConstraint,
     func,
-)
+    Integer,
+    Text
+    )
 from sqlalchemy.dialects.postgresql import JSONB
 
 from sqlalchemy.orm import Mapped, mapped_column
@@ -88,4 +90,25 @@ class WebhookEvent(Base):
     payload: Mapped[dict] = mapped_column(
         JSONB,
         nullable=False
+    )
+    attempt_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0"
+    )
+
+    last_error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True
+    )
+
+    locked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    next_retry_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
     )
