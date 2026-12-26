@@ -4,7 +4,7 @@ from backend.app.core.celery_app import celery_app
 from backend.app.core.database import SessionLocal
 
 from backend.app.services.webhook_service import (
-    process_woocommerce_event
+    process_woocommerce_order
 )
 
 

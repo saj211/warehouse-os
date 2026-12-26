@@ -1,4 +1,8 @@
+import asyncio
+
 from uuid import UUID
+
+from celery import Task
 
 from backend.app.core.celery_app import celery_app
 from backend.app.core.database import SessionLocal
@@ -14,17 +18,18 @@ from backend.app.services.stock_sync_service import (
     max_retries=5
 )
 def synchronize_stock_task(
-    self,
+    self: Task,
     outbox_event_id: str
 ):
 
     db = SessionLocal()
 
     try:
-
-        return synchronize_stock_event(
-            db=db,
-            outbox_event_id=UUID(outbox_event_id)
+        return asyncio.run(
+            synchronize_stock_event(
+                db=db,
+                outbox_event_id=UUID(outbox_event_id)
+            )
         )
 
     except Exception as exc:
@@ -40,5 +45,24 @@ def synchronize_stock_task(
         )
 
     finally:
+        db.close()
 
+
+@celery_app.task(
+    name="warehouse.reconcile_all_connections"
+)
+def reconcile_all_connections_task():
+
+    from backend.app.services.reconciliation_service import (
+        reconcile_all_connections
+    )
+
+    db = SessionLocal()
+
+    try:
+        return asyncio.run(
+            reconcile_all_connections(db)
+        )
+
+    finally:
         db.close()

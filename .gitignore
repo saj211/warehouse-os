@@ -1,20 +1,82 @@
-@"
-.venv/
+# =========================
+# Python
+# =========================
 __pycache__/
-*.pyc
-.env
-.pytest_cache/
-.coverage
+*.py[cod]
+*.pyd
+*.so
+*.egg-info/
+.eggs/
 dist/
 build/
-"@ | Set-Content -Encoding ascii .gitignore
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
+# Virtual environments
+.venv/
+venv/
+env/
+
+# =========================
+# Environment and secrets
+# =========================
+.env
 .env.*
 !.env.example
+!.env.*.example
 
-*.py[cod]
+# Private keys and certificates
+*.pem
+*.key
+*.crt
 
-venv/
+# =========================
+# Frontend / Node
+# =========================
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
 
+# =========================
+# Editors
+# =========================
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
 
+# =========================
+# Logs
+# =========================
 *.log
+logs/
+
+# =========================
+# Database / backups
+# =========================
+*.sql
+*.dump
+*.backup
+*.sqlite
+*.sqlite3
+*.db
+
+# =========================
+# Celery
+# =========================
+celerybeat-schedule
+celerybeat.pid
+
+# =========================
+# Temporary files
+# =========================
+*.tmp
+*.temp
+*.bak
+```

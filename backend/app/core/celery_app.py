@@ -1,21 +1,22 @@
 from celery import Celery
-
-from backend.app.core.config import settings
 from celery.schedules import crontab
 
+from backend.app.core.config import settings
 
 
 celery_app = Celery(
     "warehouse_os",
     broker=settings.celery_broker_url,
-    backend=settings.celery_result_backend,
+    backend=settings.celery_result_backend
 )
 
+
 celery_app.conf.update(
+
     imports=(
-    "backend.app.tasks.diagnostic",
-    # "backend.app.tasks.stock_sync_tasks",
-    # "backend.app.tasks.webhook_tasks",
+        "backend.app.tasks.diagnostic",
+        "backend.app.tasks.webhook_tasks",
+        "backend.app.tasks.stock_sync_tasks",
     ),
 
     task_serializer="json",
@@ -33,11 +34,17 @@ celery_app.conf.update(
     broker_connection_retry_on_startup=True,
 )
 
+
 celery_app.conf.beat_schedule = {
+
     "reconcile-woocommerce-stock": {
         "task": "warehouse.reconcile_all_connections",
         "schedule": crontab(minute=0),
     }
+
 }
 
+
 import backend.app.tasks.diagnostic
+import backend.app.tasks.webhook_tasks
+import backend.app.tasks.stock_sync_tasks
