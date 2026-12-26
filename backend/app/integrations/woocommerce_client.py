@@ -46,6 +46,24 @@ class WooCommerceClient:
 
         return response.json()
 
+
+    
+async def get_product(
+    self,
+    external_product_id: str
+):
+
+    response = await self.client.get(
+        f"{self.base_url}/products/{external_product_id}"
+    )
+
+    response.raise_for_status()
+
+    return response.json()
+
+
+
+
     async def get_order(
         self,
         order_id: int
@@ -62,3 +80,28 @@ class WooCommerceClient:
     async def close(self):
 
         await self.client.aclose()
+
+
+
+    async def update_product_stock(
+        self,
+        external_product_id: str,
+        quantity: int
+    ):
+
+        if quantity < 0:
+            raise ValueError(
+                "Stock quantity cannot be negative."
+            )
+
+        response = await self.client.put(
+            f"{self.base_url}/products/{external_product_id}",
+            json={
+                "manage_stock": True,
+                "stock_quantity": quantity
+            }
+        )
+
+        response.raise_for_status()
+
+        return response.json()

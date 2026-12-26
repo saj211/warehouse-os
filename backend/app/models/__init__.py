@@ -14,3 +14,7 @@ from backend.app.models.woocommerce_connection import WooCommerceConnection
 from backend.app.models.external_product_mapping import ExternalProductMapping
 from backend.app.models.webhook_event import WebhookEvent
 from backend.app.models.external_order import ExternalOrder
+from backend.app.models.stock_sync_outbox import StockSyncOutbox
+from backend.app.models.stock_reconciliation import (
+    StockReconciliation
+)

@@ -85,7 +85,7 @@ class WooCommerceConnection(Base):
         nullable=False
     )
 
-    consumer_key_encrypted: Mapped[str] = mapped_column(
+    consumer_key_encrypted: Mapped[str | None] = mapped_column(
         Text,
         nullable=True
     )

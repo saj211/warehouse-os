@@ -22,3 +22,4 @@ def get_woocommerce_connection(
             WooCommerceConnection.is_active.is_(True)
         )
     )
+

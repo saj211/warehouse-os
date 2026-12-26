@@ -24,14 +24,14 @@ def upgrade() -> None:
         "woocommerce_connections",
         "consumer_key_encrypted",
         existing_type=sa.Text(),
-        nullable=False
+        nullable=True
     )
 
     op.alter_column(
         "woocommerce_connections",
         "consumer_secret_encrypted",
         existing_type=sa.Text(),
-        nullable=False
+        nullable=True
     )
 
 def downgrade() -> None:

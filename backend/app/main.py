@@ -8,14 +8,16 @@ from backend.app.routers.purchase_order import (router as purchase_order_router)
 from backend.app.routers.dashboard import router as dashboard_router
 from backend.app.routers.webhook import router as webhook_router
 from backend.app.routers.woocommerce import router as woocommerce_router
-
+from backend.app.routers.health import router as health_router
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from backend.app.services.purchase_order_service import (
     InvalidPurchaseOrderState
 )
+from backend.app.core.logging_config import configure_logging
 
+configure_logging()
 
 app = FastAPI()
 
@@ -67,3 +69,4 @@ app.include_router(
 app.include_router(
     woocommerce_router,
 )
+app.include_router(health_router)
