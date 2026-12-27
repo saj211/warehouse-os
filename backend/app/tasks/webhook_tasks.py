@@ -156,3 +156,40 @@ def process_stored_webhook_event(db: Session, event_id: UUID) -> dict:
         except Exception:
             db.rollback()
         raise
+
+
+from backend.app.core.celery_app import celery_app
+from backend.app.core.database import SessionLocal
+
+
+@celery_app.task(
+    bind=True,
+    name="warehouse.webhook.process",
+    max_retries=5,
+)
+def process_woocommerce_event_task(self, event_id: str):
+
+    try:
+        parsed_event_id = UUID(event_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError("Invalid webhook event UUID.") from exc
+
+    db = SessionLocal()
+
+    try:
+        return process_stored_webhook_event(
+            db=db,
+            event_id=parsed_event_id,
+        )
+
+    except Exception as exc:
+        raise self.retry(
+            exc=exc,
+            countdown=min(
+                60 * (2 ** self.request.retries),
+                1800,
+            ),
+        )
+
+    finally:
+        db.close()
