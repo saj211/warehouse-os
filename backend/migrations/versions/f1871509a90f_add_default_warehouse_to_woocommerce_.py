@@ -97,5 +97,4 @@ def downgrade() -> None:
     op.drop_constraint('fk_woocommerce_connection_default_warehouse', 'woocommerce_connections', type_='foreignkey')
     op.drop_column('woocommerce_connections', 'default_warehouse_id')
     op.drop_column('woocommerce_connections', 'webhook_secret')
-    op.drop_index('ix_purchase_orders_org_status', table_name='purchase_orders')
     # ### end Alembic commands ###

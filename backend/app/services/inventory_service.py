@@ -1,3 +1,5 @@
+
+import logging
 import uuid
 
 from decimal import Decimal
@@ -11,11 +13,17 @@ from backend.app.models.product import Product
 from backend.app.models.warehouse import Warehouse
 from backend.app.models.inventory import Inventory
 from backend.app.models.stock_movement import StockMovement
+from backend.app.models.external_product_mapping import ExternalProductMapping
+from backend.app.models.stock_sync_outbox import StockSyncOutbox
+from backend.app.models.woocommerce_connection import WooCommerceConnection
 
 from backend.app.schemas.inventory import (
     StockOperationRequest,
-    StockTransferRequest
+    StockTransferRequest,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class InventoryResourceNotFound(Exception):
@@ -30,20 +38,20 @@ class InvalidTransfer(Exception):
     pass
 
 
-# -----------------------------------------
+# --------------------------------------------------
 # VALIDATION
-# -----------------------------------------
+# --------------------------------------------------
 
 def validate_product(
     db: Session,
     organization_id: UUID,
-    product_id: UUID
+    product_id: UUID,
 ) -> None:
 
     statement = select(Product.id).where(
         Product.id == product_id,
         Product.organization_id == organization_id,
-        Product.is_active.is_(True)
+        Product.is_active.is_(True),
     )
 
     if db.scalar(statement) is None:
@@ -55,13 +63,13 @@ def validate_product(
 def validate_warehouse(
     db: Session,
     organization_id: UUID,
-    warehouse_id: UUID
+    warehouse_id: UUID,
 ) -> None:
 
     statement = select(Warehouse.id).where(
         Warehouse.id == warehouse_id,
         Warehouse.organization_id == organization_id,
-        Warehouse.is_active.is_(True)
+        Warehouse.is_active.is_(True),
     )
 
     if db.scalar(statement) is None:
@@ -70,15 +78,15 @@ def validate_warehouse(
         )
 
 
-# -----------------------------------------
-# CREATE OR LOCK INVENTORY FOR MULTIPLE CONCURRENT REQUESTS
-# -----------------------------------------
+# --------------------------------------------------
+# INVENTORY CREATION AND LOCKING
+# --------------------------------------------------
 
 def get_or_create_locked_inventory(
     db: Session,
     organization_id: UUID,
     product_id: UUID,
-    warehouse_id: UUID
+    warehouse_id: UUID,
 ) -> Inventory:
 
     insert_statement = pg_insert(Inventory).values(
@@ -86,18 +94,22 @@ def get_or_create_locked_inventory(
         product_id=product_id,
         warehouse_id=warehouse_id,
         quantity=Decimal("0"),
-        minimum_stock=Decimal("0")
+        minimum_stock=Decimal("0"),
     ).on_conflict_do_nothing(
         constraint="uq_inventory_org_warehouse_product"
     )
 
     db.execute(insert_statement)
 
-    statement = select(Inventory).where(
-        Inventory.organization_id == organization_id,
-        Inventory.product_id == product_id,
-        Inventory.warehouse_id == warehouse_id
-    ).with_for_update()
+    statement = (
+        select(Inventory)
+        .where(
+            Inventory.organization_id == organization_id,
+            Inventory.product_id == product_id,
+            Inventory.warehouse_id == warehouse_id,
+        )
+        .with_for_update()
+    )
 
     inventory = db.scalar(statement)
 
@@ -109,15 +121,77 @@ def get_or_create_locked_inventory(
     return inventory
 
 
-# -----------------------------------------
+# --------------------------------------------------
+# STOCK SYNCHRONIZATION OUTBOX
+# --------------------------------------------------
+
+def create_stock_sync_outbox_records(
+    db: Session,
+    organization_id: UUID,
+    inventory: Inventory,
+    stock_movement: StockMovement | None = None,
+) -> list[StockSyncOutbox]:
+    """
+    Create outbox records for all active WooCommerce
+    connections mapped to this product and warehouse.
+
+    The records are committed together with the inventory
+    transaction. A separate Celery dispatcher processes them.
+    """
+
+    mappings = db.scalars(
+        select(ExternalProductMapping).where(
+            ExternalProductMapping.organization_id == organization_id,
+            ExternalProductMapping.product_id == inventory.product_id,
+        )
+    ).all()
+
+    created_records: list[StockSyncOutbox] = []
+
+    for mapping in mappings:
+
+        connection = db.scalar(
+            select(WooCommerceConnection).where(
+                WooCommerceConnection.id == mapping.connection_id,
+                WooCommerceConnection.organization_id == organization_id,
+                WooCommerceConnection.is_active.is_(True),
+                WooCommerceConnection.default_warehouse_id
+                == inventory.warehouse_id,
+            )
+        )
+        if connection is None:
+            continue
+
+        outbox = StockSyncOutbox(
+            organization_id=organization_id,
+            connection_id=connection.id,
+            product_id=inventory.product_id,
+            warehouse_id=inventory.warehouse_id,
+            stock_movement_id=(
+                stock_movement.id
+                if stock_movement is not None
+                else None
+            ),
+            quantity=inventory.quantity,
+            status="pending",
+            attempt_count=0,
+        )
+
+        db.add(outbox)
+        created_records.append(outbox)
+
+    return created_records
+
+
+# --------------------------------------------------
 # RECEIVE STOCK
-# -----------------------------------------
+# --------------------------------------------------
 
 def receive_stock(
     db: Session,
     organization_id: UUID,
     warehouse_id: UUID,
-    operation_data: StockOperationRequest
+    operation_data: StockOperationRequest,
 ) -> StockMovement:
 
     try:
@@ -125,20 +199,20 @@ def receive_stock(
         validate_product(
             db,
             organization_id,
-            operation_data.product_id
+            operation_data.product_id,
         )
 
         validate_warehouse(
             db,
             organization_id,
-            warehouse_id
+            warehouse_id,
         )
 
         inventory = get_or_create_locked_inventory(
             db,
             organization_id,
             operation_data.product_id,
-            warehouse_id
+            warehouse_id,
         )
 
         before = inventory.quantity
@@ -156,10 +230,21 @@ def receive_stock(
             quantity_after=after,
             reference_type=operation_data.reference_type,
             reference_id=operation_data.reference_id,
-            notes=operation_data.notes
+            notes=operation_data.notes,
         )
 
         db.add(movement)
+
+        # Generate the movement ID before referencing it
+        # from the outbox record.
+        db.flush()
+
+        create_stock_sync_outbox_records(
+            db=db,
+            organization_id=organization_id,
+            inventory=inventory,
+            stock_movement=movement,
+        )
 
         db.commit()
         db.refresh(movement)
@@ -171,35 +256,42 @@ def receive_stock(
         raise
 
 
-# -----------------------------------------
+# --------------------------------------------------
 # ISSUE STOCK
-# -----------------------------------------
-
+# --------------------------------------------------
 
 def issue_stock_in_transaction(
     db: Session,
     organization_id: UUID,
     warehouse_id: UUID,
-    operation_data: StockOperationRequest
+    operation_data: StockOperationRequest,
 ) -> StockMovement:
+    """
+    Performs stock deduction without committing.
+
+    The caller owns the transaction.
+
+    This function is suitable for use inside larger
+    transactions, including WooCommerce order processing.
+    """
 
     validate_product(
         db,
         organization_id,
-        operation_data.product_id
+        operation_data.product_id,
     )
 
     validate_warehouse(
         db,
         organization_id,
-        warehouse_id
+        warehouse_id,
     )
 
     inventory = get_or_create_locked_inventory(
         db,
         organization_id,
         operation_data.product_id,
-        warehouse_id
+        warehouse_id,
     )
 
     before = inventory.quantity
@@ -223,10 +315,18 @@ def issue_stock_in_transaction(
         quantity_after=after,
         reference_type=operation_data.reference_type,
         reference_id=operation_data.reference_id,
-        notes=operation_data.notes
+        notes=operation_data.notes,
     )
 
     db.add(movement)
+    db.flush()
+
+    create_stock_sync_outbox_records(
+        db=db,
+        organization_id=organization_id,
+        inventory=inventory,
+        stock_movement=movement,
+    )
 
     return movement
 
@@ -235,15 +335,16 @@ def issue_stock(
     db: Session,
     organization_id: UUID,
     warehouse_id: UUID,
-    operation_data: StockOperationRequest
+    operation_data: StockOperationRequest,
 ) -> StockMovement:
 
     try:
+
         movement = issue_stock_in_transaction(
-            db,
-            organization_id,
-            warehouse_id,
-            operation_data
+            db=db,
+            organization_id=organization_id,
+            warehouse_id=warehouse_id,
+            operation_data=operation_data,
         )
 
         db.commit()
@@ -255,14 +356,15 @@ def issue_stock(
         db.rollback()
         raise
 
-# -----------------------------------------
+
+# --------------------------------------------------
 # TRANSFER STOCK
-# -----------------------------------------
+# --------------------------------------------------
 
 def transfer_stock(
     db: Session,
     organization_id: UUID,
-    transfer_data: StockTransferRequest
+    transfer_data: StockTransferRequest,
 ) -> list[StockMovement]:
 
     try:
@@ -278,16 +380,16 @@ def transfer_stock(
         validate_product(
             db,
             organization_id,
-            transfer_data.product_id
+            transfer_data.product_id,
         )
 
         validate_warehouse(db, organization_id, source_id)
         validate_warehouse(db, organization_id, destination_id)
 
-        # Insert missing inventory records in deterministic order.
+        # Create missing inventory rows in deterministic order.
         warehouse_ids = sorted(
             [source_id, destination_id],
-            key=str
+            key=str,
         )
 
         insert_values = [
@@ -296,7 +398,7 @@ def transfer_stock(
                 "product_id": transfer_data.product_id,
                 "warehouse_id": warehouse_id,
                 "quantity": Decimal("0"),
-                "minimum_stock": Decimal("0")
+                "minimum_stock": Decimal("0"),
             }
             for warehouse_id in warehouse_ids
         ]
@@ -316,10 +418,10 @@ def transfer_stock(
                 Inventory.organization_id == organization_id,
                 Inventory.product_id == transfer_data.product_id,
                 Inventory.warehouse_id.in_(
-                    [source_id, destination_id]
-                )
+                    warehouse_ids
+                ),
             )
-            .order_by(Inventory.id)
+            .order_by(Inventory.warehouse_id)
             .with_for_update()
         )
 
@@ -352,13 +454,11 @@ def transfer_stock(
         source_after = source_before - quantity
         destination_after = destination_before + quantity
 
-        # Update both inventory records.
         source_inventory.quantity = source_after
         destination_inventory.quantity = destination_after
 
         transfer_id = uuid.uuid4()
 
-        # Create both historical records.
         outgoing_movement = StockMovement(
             organization_id=organization_id,
             inventory_id=source_inventory.id,
@@ -369,7 +469,7 @@ def transfer_stock(
             transfer_id=transfer_id,
             reference_type="warehouse_transfer",
             reference_id=str(transfer_id),
-            notes=transfer_data.notes
+            notes=transfer_data.notes,
         )
 
         incoming_movement = StockMovement(
@@ -382,13 +482,30 @@ def transfer_stock(
             transfer_id=transfer_id,
             reference_type="warehouse_transfer",
             reference_id=str(transfer_id),
-            notes=transfer_data.notes
+            notes=transfer_data.notes,
         )
 
         db.add_all([
             outgoing_movement,
-            incoming_movement
+            incoming_movement,
         ])
+
+        db.flush()
+
+        # Queue both resulting absolute stock quantities.
+        create_stock_sync_outbox_records(
+            db=db,
+            organization_id=organization_id,
+            inventory=source_inventory,
+            stock_movement=outgoing_movement,
+        )
+
+        create_stock_sync_outbox_records(
+            db=db,
+            organization_id=organization_id,
+            inventory=destination_inventory,
+            stock_movement=incoming_movement,
+        )
 
         db.commit()
 
@@ -397,7 +514,7 @@ def transfer_stock(
 
         return [
             outgoing_movement,
-            incoming_movement
+            incoming_movement,
         ]
 
     except Exception:
@@ -405,15 +522,15 @@ def transfer_stock(
         raise
 
 
-# -----------------------------------------
+# --------------------------------------------------
 # LIST INVENTORY
-# -----------------------------------------
+# --------------------------------------------------
 
 def get_inventory(
     db: Session,
     organization_id: UUID,
     warehouse_id: UUID | None = None,
-    product_id: UUID | None = None
+    product_id: UUID | None = None,
 ) -> list[Inventory]:
 
     statement = select(Inventory).where(
@@ -430,44 +547,8 @@ def get_inventory(
             Inventory.product_id == product_id
         )
 
-    statement = statement.order_by(Inventory.updated_at.desc())
-
-    return db.scalars(statement).all()
-
-
-def get_inventory_by_id(
-    db: Session,
-    organization_id: UUID,
-    inventory_id: UUID
-) -> Inventory | None:
-
-    statement = select(Inventory).where(
-        Inventory.id == inventory_id,
-        Inventory.organization_id == organization_id
-    )
-
-    return db.scalar(statement)
-
-
-# -----------------------------------------
-# MOVEMENT HISTORY
-# -----------------------------------------
-
-def get_stock_movements(
-    db: Session,
-    organization_id: UUID,
-    inventory_id: UUID
-) -> list[StockMovement]:
-
-    statement = (
-        select(StockMovement)
-        .where(
-            StockMovement.organization_id == organization_id,
-            StockMovement.inventory_id == inventory_id
-        )
-        .order_by(StockMovement.created_at.desc())
+    statement = statement.order_by(
+        Inventory.updated_at.desc()
     )
 
     return db.scalars(statement).all()
-
-

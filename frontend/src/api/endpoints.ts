@@ -239,11 +239,36 @@ export const dashboardApi = {
 };
 
 export const woocommerceApi = {
-  syncProducts: async (
+  createConnection: async (
     orgId: string,
-    connectionId: string
+    data: {
+      store_url: string;
+      consumer_key: string;
+      consumer_secret: string;
+      default_warehouse_id: string;
+    }
   ) =>
-    (await api.get(
-      `${org(orgId)}/woocommerce/connections/${connectionId}/products`
-    )).data,
+    (
+      await api.post(
+        `${org(orgId)}/woocommerce/connections`,
+        data
+      )
+    ).data,
+
+  listConnections: async (orgId: string) =>
+    (
+      await api.get(
+        `${org(orgId)}/woocommerce/connections`
+      )
+    ).data,
+
+  syncProducts: async (
+  orgId: string,
+  connectionId: string
+) =>
+  (
+    await api.post(
+      `${org(orgId)}/woocommerce/connections/${connectionId}/sync`
+    )
+  ).data,
 };

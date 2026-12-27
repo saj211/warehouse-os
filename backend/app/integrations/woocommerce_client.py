@@ -58,22 +58,20 @@ class WooCommerceClient:
 
     async def update_product_stock(
         self,
-        external_product_id: str,
+        product_id: str,
         quantity: int
     ):
-        if quantity < 0:
-            raise ValueError(
-                "Stock quantity cannot be negative."
-            )
 
         response = await self.client.put(
-            f"{self.base_url}/products/{external_product_id}",
+            f"{self.store_url}/wp-json/wc/v3/products/{product_id}",
             json={
                 "manage_stock": True,
                 "stock_quantity": quantity
             }
         )
+
         response.raise_for_status()
+
         return response.json()
 
     async def close(self):
